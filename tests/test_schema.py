@@ -526,3 +526,35 @@ def test_best_practices():
             str(result.messages[0])
             == "[warning] The ``attack-flow`` object should have a description."
         )
+
+
+def test_validate_afb_builder_file():
+    afb_path = Path(__file__).resolve().parents[1] / "corpus" / "OpenClaw.afb"
+    result = validate_doc(afb_path)
+    assert not result.success
+    assert any("Attack Flow Builder (.afb)" in m.message for m in result.messages)
+
+
+def test_validate_bundle_object_missing_type():
+    flow_json = [
+        {
+            "id": "object--00000000-0000-4000-8000-000000000001",
+            "instance": "not-a-stix-object",
+        }
+    ]
+    with temporary_flow_file(flow_json) as flow_path:
+        result = validate_doc(flow_path)
+        assert not result.success
+        assert any("missing a string `type` property" in m.message for m in result.messages)
+
+
+def test_validate_objects_not_a_list():
+    bundle = {
+        "type": "bundle",
+        "id": "bundle--dd0c81fd-f196-4513-b3a9-cd84b41bc414",
+        "objects": "not-a-list",
+    }
+    with temporary_json_file(bundle) as flow_path:
+        result = validate_doc(flow_path)
+        assert not result.success
+        assert any("array called `objects`" in m.message for m in result.messages)

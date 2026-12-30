@@ -119,6 +119,18 @@ def validate_doc(flow_path):
         flow_json = json.load(flow_file)
 
     result = ValidationResult()
+    if not isinstance(flow_json, dict):
+        result.add_error("An Attack Flow document must be a JSON object.")
+        return result
+
+    if flow_path.suffix.lower() == ".afb" or flow_json.get("schema") == "attack_flow_v2":
+        result.add_error(
+            "This appears to be an Attack Flow Builder (.afb) file rather than an "
+            "exported STIX 2.1 JSON bundle. Export it to STIX JSON first (for example "
+            "via the Builder CLI or `make validate`) before running `af validate`."
+        )
+        return result
+
     check_objects(flow_json, result)
     check_schema(flow_json, result)
     try:
@@ -126,7 +138,7 @@ def validate_doc(flow_path):
         graph = bundle_to_networkx(bundle).to_undirected()
         check_graph(graph, result)
         check_best_practices(graph, result)
-    except stix2.exceptions.STIXError as e:
+    except (stix2.exceptions.STIXError, KeyError, TypeError) as e:
         result.add_error(f"Unable to parse this flow as STIX 2.1: {e}")
 
     return result
@@ -205,15 +217,18 @@ def check_objects(flow_json, result):
         )
     if not flow_json.get("id", "").startswith("bundle--"):
         result.add_error("The bundle ID must be a GUID starting with `bundle--`.")
-    if not isinstance(flow_json.get("objects"), list):
+    objects = flow_json.get("objects")
+    if not isinstance(objects, list):
         result.add_error("The bundle must contain an array called `objects`.")
-    flows = [o for o in flow_json.get("objects", []) if o["type"] == "attack-flow"]
+        objects = []
+    flows = [o for o in objects if isinstance(o, dict) and o.get("type") == "attack-flow"]
     if len(flows) != 1:
         result.add_error("The bundle must contain exactly one `attack-flow` object.")
     exts = [
         o
-        for o in flow_json.get("objects", [])
-        if o["type"] == "extension-definition"
+        for o in objects
+        if isinstance(o, dict)
+        and o.get("type") == "extension-definition"
         and o.get("id") == ATTACK_FLOW_EXTENSION_ID
     ]
     if not exts:
@@ -229,9 +244,23 @@ def check_schema(flow_json, result):
     :param dict flow_json: The flow parsed from JSON
     :param ValidationResult result:
     """
-    for item in flow_json.get("objects", []):
-        if not (validator := get_validator_for_object(item["type"])):
-            result.add_warning(f"Cannot validate objects of type: {item['type']}")
+    objects = flow_json.get("objects")
+    if not isinstance(objects, list):
+        return
+
+    for item in objects:
+        if not isinstance(item, dict):
+            result.add_error("Each entry in `objects` must be a JSON object.")
+            continue
+        obj_type = item.get("type")
+        if not isinstance(obj_type, str):
+            obj_id = item.get("id", "N/A")
+            result.add_error(
+                f"Object id={obj_id} is missing a string `type` property."
+            )
+            continue
+        if not (validator := get_validator_for_object(obj_type)):
+            result.add_warning(f"Cannot validate objects of type: {obj_type}")
             continue
 
         for error in validator.iter_errors(item):
